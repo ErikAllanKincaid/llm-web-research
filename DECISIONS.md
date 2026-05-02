@@ -16,7 +16,7 @@
 | Thorough mode focus | Pass original `goal=` string into system prompt | Previous implementation let the model wander into tangential topics; anchoring to the goal keeps searches relevant |
 | Thorough mode rounds | `MAX_TOOL_ROUNDS * 3` | More tool calls without changing the prompt structure; model decides when done |
 | Prior context | Accumulated findings trimmed at `MAX_PRIOR_CHARS` chars | Prevents overflowing 9B model context on long multi-step runs |
-| Synthesis | Off by default; `--synthesize` opt-in | Default raw output is pipe-friendly; local model synthesis is slower and optional |
+| Synthesis | On by default; `--raw` to skip | Raw research output is verbose and unusable without cleanup; most users want a clean result; power users who need raw output can opt out |
 | Thinking mode | Off by default (`/no_think`) | Factual retrieval does not benefit from chain-of-thought; saves significant time |
 | Output | Markdown to stdout | Pipe-friendly; redirect to file with `--output` or `>` |
 | Config priority | CLI args override env vars, env vars override defaults | Standard 12-factor pattern; scripts use env vars, humans use CLI flags |

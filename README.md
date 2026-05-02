@@ -156,7 +156,7 @@ search:
 
 behaviour:
   --thorough            Exhaustive research: multiple angles, full pages, follow-up
-  --synthesize          Local model writes final synthesis after all steps
+  --raw                 Skip synthesis -- return raw research output instead
   --think               Enable chain-of-thought (slower, more thorough)
   --verbose, -v         Show tool calls as they happen
 ```

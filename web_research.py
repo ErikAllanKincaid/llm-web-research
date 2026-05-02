@@ -16,7 +16,8 @@ Usage:
     uv run web_research.py --file brief.txt
     uv run web_research.py --file brief.txt --output results.md
     uv run web_research.py --backend llama-cpp --model-path /path/to/model.gguf "query"
-    uv run web_research.py --thorough --synthesize --file brief.txt
+    uv run web_research.py --thorough --file brief.txt
+    uv run web_research.py --raw "query"                    # skip synthesis, return raw output
 
 Instruction file format (blank line separates steps):
     Search for the latest release of llama.cpp.
@@ -286,8 +287,8 @@ def main():
     ap.add_argument("--searxng-url",               help="SearXNG base URL (default: http://localhost:8080)")
 
     # Behaviour
-    ap.add_argument("--synthesize", action="store_true",
-                                                   help="Local model synthesizes all findings at end")
+    ap.add_argument("--raw",        action="store_true",
+                                                   help="Skip synthesis pass -- return raw research output")
     ap.add_argument("--think",      action="store_true",
                                                    help="Enable chain-of-thought (slower, more thorough)")
     ap.add_argument("--thorough",   action="store_true",
@@ -336,13 +337,17 @@ def main():
             output_parts.append(result)
             prior += f"\n\n### Step {i}:\n{result}"
 
-        if args.synthesize and len(instructions) > 1:
+        if not args.raw:
             print("[synthesize]", file=sys.stderr)
-            output_parts.append("## Synthesis")
+            if len(instructions) > 1:
+                prompt = f"Synthesize the following research findings into a concise, well-structured markdown document. Remove redundancy, keep all key facts and citations:\n\n{prior}"
+            else:
+                prompt = f"Rewrite the following research notes into a clean, concise, well-structured markdown document a reader can use directly. Remove redundancy, keep all key facts, code examples, and source URLs:\n\n{prior}"
+            output_parts = [output_parts[0]]  # keep only the header
             output_parts.append(_run_query(
                 client, backend.model,
                 _system_prompt(args.think, ""),
-                f"Synthesize the following research findings into a concise markdown summary:\n\n{prior}",
+                prompt,
                 args.engine, args.verbose,
             ))
 
