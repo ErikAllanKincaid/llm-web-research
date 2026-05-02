@@ -1,0 +1,9 @@
+# Example multi-step research brief.
+# Blank lines separate steps. Lines starting with # are ignored.
+# Each step is one model call; findings from earlier steps are passed as context.
+
+Search for the current version and recent changelog of llama.cpp. What major features were added in 2025?
+
+Fetch https://github.com/ggml-org/llama.cpp and extract the quick-start build instructions for Linux with CUDA.
+
+Search for benchmarks comparing llama.cpp vs Ollama for single-GPU local inference. Focus on throughput (tokens/sec) and VRAM usage.
