@@ -44,7 +44,7 @@ from openai import OpenAI
 SEARXNG_URL     = "http://localhost:8080"
 MAX_FETCH_CHARS = 15000
 MAX_PRIOR_CHARS = 8000
-MAX_TOOL_ROUNDS = 10
+MAX_TOOL_ROUNDS = 15
 
 # ── Search backends ───────────────────────────────────────────────────────────
 
@@ -217,8 +217,9 @@ def _system_prompt(think: bool, prior: str, thorough: bool = False,
     else:
         parts.append(
             "You are a web research assistant. Use web_search to find information "
-            "and web_fetch to read pages in full. Be thorough. Cite URLs. "
-            "When you have enough information, provide a clear markdown answer."
+            "and web_fetch to read pages in full. Cite URLs. "
+            "After at most 8 tool calls, stop searching and write your final markdown answer "
+            "with whatever you have found so far."
         )
 
     if prior:
@@ -337,7 +338,7 @@ def main():
             output_parts.append(result)
             prior += f"\n\n### Step {i}:\n{result}"
 
-        if not args.raw:
+        if not args.raw and "Max tool rounds reached" not in prior:
             print("[synthesize]", file=sys.stderr)
             if len(instructions) > 1:
                 prompt = f"Synthesize the following research findings into a concise, well-structured markdown document. Remove redundancy, keep all key facts and citations:\n\n{prior}"
