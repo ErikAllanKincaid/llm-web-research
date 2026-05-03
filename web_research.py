@@ -45,6 +45,7 @@ SEARXNG_URL     = "http://localhost:8080"
 MAX_FETCH_CHARS = 15000
 MAX_PRIOR_CHARS = 8000
 MAX_TOOL_ROUNDS = 15
+WARN_AT_ROUNDS  = 3       # inject wrap-up prompt when this many rounds remain
 
 # ── Search backends ───────────────────────────────────────────────────────────
 
@@ -71,7 +72,10 @@ def _search_searxng(query: str, n: int) -> str:
 
 
 def _search_ddg(query: str, n: int) -> str:
-    from duckduckgo_search import DDGS
+    try:
+        from ddgs import DDGS
+    except ImportError:
+        from duckduckgo_search import DDGS
     results = list(DDGS().text(query, max_results=n))
     if not results:
         return "No results found."
@@ -146,14 +150,81 @@ def _execute_tool(name: str, args: dict, engine: str) -> str:
 
 # ── Model call with tool loop ──────────────────────────────────────────────────
 
+def _force_synthesis(client: OpenAI, model: str, messages: list, verbose: bool) -> str:
+    """Called when round limit is hit. Tries one final call without tools to
+    synthesize accumulated context; falls back to dumping raw tool results."""
+    if verbose:
+        print("  [forced synthesis from accumulated context]", file=sys.stderr)
+    try:
+        synth_msgs = list(messages) + [{
+            "role": "user",
+            "content": (
+                "You have reached the research round limit. "
+                "Based on all the search results and page content above, "
+                "write a comprehensive markdown answer now. "
+                "Include all relevant URLs and key findings."
+            ),
+        }]
+        response = client.chat.completions.create(model=model, messages=synth_msgs)
+        content = response.choices[0].message.content or ""
+        if len(content) > 100:
+            return content
+    except Exception as e:
+        if verbose:
+            print(f"  [synthesis error: {e}]", file=sys.stderr)
+
+    # Fallback: dump raw tool results verbatim so nothing is lost
+    findings = [
+        m.get("content", "")
+        for m in messages
+        if isinstance(m, dict) and m.get("role") == "tool" and len(m.get("content", "")) > 50
+    ]
+    if findings:
+        return (
+            "[Note: research round limit reached - raw findings below]\n\n"
+            + "\n\n---\n\n".join(f[:3000] for f in findings[:8])
+        )
+    return "[Research incomplete: round limit reached with no usable data.]"
+
+
 def _run_query(client: OpenAI, model: str, system: str,
-               user: str, engine: str, verbose: bool, thorough: bool = False) -> str:
+               user: str, engine: str, verbose: bool,
+               thorough: bool = False, rounds_override: int = 0) -> str:
     messages = [
         {"role": "system", "content": system},
         {"role": "user",   "content": user},
     ]
-    rounds = MAX_TOOL_ROUNDS * 3 if thorough else MAX_TOOL_ROUNDS
-    for _ in range(rounds):
+    rounds = rounds_override or (MAX_TOOL_ROUNDS * 3 if thorough else MAX_TOOL_ROUNDS)
+    warned = False
+
+    for round_num in range(rounds):
+        remaining = rounds - round_num
+
+        # Warn model to wrap up when few rounds remain
+        if not warned and remaining <= WARN_AT_ROUNDS:
+            warned = True
+            last = messages[-1]
+            last_role = last.get("role") if isinstance(last, dict) else getattr(last, "role", "")
+            if last_role == "tool":
+                messages.append({
+                    "role": "user",
+                    "content": (
+                        f"You have {remaining} research rounds remaining. "
+                        "Please wrap up and write your final answer now based on what you have gathered."
+                    ),
+                })
+
+        if verbose:
+            print(f"  [round {round_num + 1}/{rounds}]", file=sys.stderr)
+
+        # Final round: omit tools to force a text answer
+        if remaining == 1:
+            response = client.chat.completions.create(model=model, messages=messages)
+            msg = response.choices[0].message
+            if msg.content:
+                return msg.content
+            break
+
         response = client.chat.completions.create(
             model=model, messages=messages, tools=TOOLS, tool_choice="auto",
         )
@@ -175,7 +246,7 @@ def _run_query(client: OpenAI, model: str, system: str,
                 "role": "tool", "tool_call_id": tc.id, "content": result,
             })
 
-    return "Max tool rounds reached without a final answer."
+    return _force_synthesis(client, model, messages, verbose)
 
 # ── Instruction file parser ───────────────────────────────────────────────────
 
@@ -294,6 +365,8 @@ def main():
                                                    help="Enable chain-of-thought (slower, more thorough)")
     ap.add_argument("--thorough",   action="store_true",
                                                    help="Exhaustive research: multiple angles, full pages, follow-up")
+    ap.add_argument("--rounds",  "-r", type=int, default=0,
+                                                   help=f"Max tool rounds per step (default: {MAX_TOOL_ROUNDS}, thorough: {MAX_TOOL_ROUNDS*3})")
     ap.add_argument("--verbose", "-v", action="store_true",
                                                    help="Show tool calls as they happen")
     args = ap.parse_args()
@@ -334,11 +407,12 @@ def main():
                 client, backend.model,
                 _system_prompt(args.think, prior, args.thorough, goal),
                 instruction, args.engine, args.verbose, args.thorough,
+                rounds_override=args.rounds,
             )
             output_parts.append(result)
             prior += f"\n\n### Step {i}:\n{result}"
 
-        if not args.raw and "Max tool rounds reached" not in prior:
+        if not args.raw:
             print("[synthesize]", file=sys.stderr)
             if len(instructions) > 1:
                 prompt = f"Synthesize the following research findings into a concise, well-structured markdown document. Remove redundancy, keep all key facts and citations:\n\n{prior}"
@@ -350,6 +424,7 @@ def main():
                 _system_prompt(args.think, ""),
                 prompt,
                 args.engine, args.verbose,
+                rounds_override=args.rounds,
             ))
 
         final = "\n\n".join(output_parts)
