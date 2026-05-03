@@ -49,13 +49,18 @@ WARN_AT_ROUNDS  = 3       # inject wrap-up prompt when this many rounds remain
 
 # ── Search backends ───────────────────────────────────────────────────────────
 
+_searxng_ok: bool | None = None  # cached per-process; checked once then reused
+
 def _searxng_available() -> bool:
-    try:
-        r = requests.get(f"{SEARXNG_URL}/search",
-                         params={"q": "test", "format": "json"}, timeout=3)
-        return r.status_code == 200
-    except Exception:
-        return False
+    global _searxng_ok
+    if _searxng_ok is None:
+        try:
+            r = requests.get(f"{SEARXNG_URL}/search",
+                             params={"q": "test", "format": "json"}, timeout=3)
+            _searxng_ok = r.status_code == 200
+        except Exception:
+            _searxng_ok = False
+    return _searxng_ok
 
 
 def _search_searxng(query: str, n: int) -> str:
